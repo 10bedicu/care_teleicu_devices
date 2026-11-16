@@ -6,10 +6,11 @@ import hl7
 from drf_spectacular.utils import extend_schema
 from pydantic import BaseModel, RootModel
 from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from care.emr.models import ActivityDefinition, Device
+from care.emr.models import ActivityDefinition, Device, ServiceRequest, Specimen
 from care.emr.models.observation_definition import ObservationDefinition
 from care.utils.pagination.care_pagination import CareLimitOffsetPagination
 from lab_analyzer_device.astm import codec as astm_codec
@@ -38,11 +39,21 @@ from lab_analyzer_device.spec import (
 
 logger = logging.getLogger(__name__)
 
+# Statuses set when a specimen is discarded in the lab workflow.
+_DISCARDED_SPECIMEN_STATUSES = frozenset(
+    {"unavailable", "unsatisfactory", "entered_in_error"}
+)
+
 
 class ReceiveResultRequest(BaseModel):
     raw_message: str
     sender_ip: str
     sender_device_id: str | None = None
+
+
+class UpdateSampleIdRequest(BaseModel):
+    service_request_id: str
+    sample_id: str
 
 
 class PendingOrdersRequest(BaseModel):
@@ -258,6 +269,73 @@ class LabAnalyzerCommunicationViewSet(GenericViewSet):
         """Return facility Observation Definitions for the authenticated gateway."""
         queryset = self._observation_definition_queryset(request)
         return self._paginate(queryset, serialize_gateway_observation_definition)
+
+    @extend_schema(
+        description=(
+            "Update the sample id for a service request in the gateway's facility."
+        ),
+        request=UpdateSampleIdRequest,
+    )
+    @action(detail=False, methods=["post"])
+    def update_sample_id(self, request, *args, **kwargs):
+        """Set the sample id used by analyzers for a facility service request."""
+        data = UpdateSampleIdRequest(**request.data)
+        try:
+            uuid.UUID(str(data.service_request_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValidationError({"service_request_id": "Must be a UUID"}) from exc
+
+        service_request = ServiceRequest.objects.filter(
+            external_id=data.service_request_id,
+            facility_id=request.gateway.facility_id,
+        ).first()
+        if not service_request:
+            raise NotFound("Service request not found")
+
+        specimens = list(
+            Specimen.objects.filter(service_request_id=service_request.id)
+        )
+        if not specimens:
+            raise NotFound("Sample not found for this service request")
+
+        active_specimens = [
+            specimen
+            for specimen in specimens
+            if specimen.status not in _DISCARDED_SPECIMEN_STATUSES
+        ]
+        if not active_specimens:
+            raise NotFound("Sample not found for this service request")
+        if len(active_specimens) > 1:
+            raise ValidationError(
+                {
+                    "service_request_id": (
+                        "Multiple samples found for this service request"
+                    )
+                }
+            )
+
+        specimen = active_specimens[0]
+        duplicate = (
+            Specimen.objects.filter(
+                facility_id=request.gateway.facility_id,
+                accession_identifier=data.sample_id,
+            )
+            .exclude(pk=specimen.pk)
+            .exists()
+        )
+        if duplicate:
+            raise ValidationError(
+                {"sample_id": "Already assigned to another sample in this facility"}
+            )
+
+        specimen.accession_identifier = data.sample_id
+        specimen.save(update_fields=["accession_identifier"])
+        return Response(
+            {
+                "service_request_id": str(service_request.external_id),
+                "sample_id": specimen.accession_identifier,
+            }
+        )
 
     def resolve_device(self, sender_ip, sender_device_id=None):
         """Resolve a lab analyzer device within this gateway.
