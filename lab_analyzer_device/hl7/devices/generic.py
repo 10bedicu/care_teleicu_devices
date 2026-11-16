@@ -1,5 +1,8 @@
+import hl7
+
 from lab_analyzer_device.hl7.devices.base import DeviceHL7Profile, LoincMapping
 from lab_analyzer_device.hl7.devices.registry import registry
+from lab_analyzer_device.hl7.extractor import ORUData
 
 
 class GenericDeviceProfile(DeviceHL7Profile):
@@ -32,6 +35,16 @@ class GenericDeviceProfile(DeviceHL7Profile):
             "ALT": LoincMapping("1742-6", "Alanine aminotransferase [Enzymatic activity/volume] in Serum or Plasma"),
             "AST": LoincMapping("1920-8", "Aspartate aminotransferase [Enzymatic activity/volume] in Serum or Plasma"),
         }
+
+    def extract_result_data(self, message: hl7.Message) -> ORUData:
+        """
+        Extract results and normalize the sample id.
+        """
+        data = super().extract_result_data(message)
+        if not data.specimen_id:
+            data.specimen_id = data.filler_order_number
+        data.sample_id = data.sample_id or data.specimen_id
+        return data
 
 
 registry.register(GenericDeviceProfile)
