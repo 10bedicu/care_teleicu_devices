@@ -25,3 +25,8 @@ class CameraDeviceConfig(AppConfig):
             ) from e
 
         DeviceTypeRegistry.register("camera", CameraDevice)
+
+        from camera_device.uptime import check_cameras
+        from gateway_device.uptime.registry import UptimeCheckRegistry
+
+        UptimeCheckRegistry.register("camera", check_cameras)
