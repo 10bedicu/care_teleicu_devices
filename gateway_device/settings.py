@@ -102,6 +102,15 @@ REQUIRED_SETTINGS = {
 
 DEFAULTS = {
     "CARE_TELEICU_GATEWAY_API_TIMEOUT": 25,
+    # Uptime monitoring of gateways and the devices behind them. Celery beat
+    # reads the intervals and the on/off switches when it starts.
+    "CARE_TELEICU_UPTIME_MONITORING_ENABLED": True,
+    "CARE_TELEICU_UPTIME_CHECK_INTERVAL": 300,  # seconds
+    "CARE_TELEICU_UPTIME_CHECK_TIMEOUT": 10,  # seconds, per request
+    "CARE_TELEICU_UPTIME_RETRY_DELAY": 5,  # seconds; 0 turns the retry off
+    "CARE_TELEICU_UPTIME_CLEANUP_ENABLED": False,
+    "CARE_TELEICU_UPTIME_CLEANUP_INTERVAL": 86400,  # seconds
+    "CARE_TELEICU_UPTIME_RETENTION_DAYS": 365,
 }
 
 plugin_settings = PluginSettings(

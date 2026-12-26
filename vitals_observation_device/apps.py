@@ -19,3 +19,8 @@ class VitalsObservationDeviceConfig(AppConfig):
         from vitals_observation_device.device import VitalsObservationDevice
 
         DeviceTypeRegistry.register("vitals-observation", VitalsObservationDevice)
+
+        from gateway_device.uptime.registry import UptimeCheckRegistry
+        from vitals_observation_device.uptime import check_vitals_monitors
+
+        UptimeCheckRegistry.register("vitals-observation", check_vitals_monitors)
