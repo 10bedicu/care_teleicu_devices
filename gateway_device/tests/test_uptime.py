@@ -130,6 +130,24 @@ class UptimeCheckTest(CareAPITestBase):
         self.assertGreater(event.last_checked_at, first.last_checked_at)
         self.assertEqual(DeviceUptimeEvent.objects.count(), 3)
 
+    def test_checks_resuming_after_a_gap_record_it_as_not_checked(self):
+        self.run_check(self.all_up_routes())
+        stopped_at = timezone.now() - timedelta(hours=3)
+        DeviceUptimeEvent.objects.update(
+            timestamp=stopped_at - timedelta(hours=1), last_checked_at=stopped_at
+        )
+
+        self.run_check(self.all_up_routes())
+
+        events = self.events(self.camera)
+        self.assertEqual(
+            [(e.status, e.reason) for e in events],
+            [("up", "ok"), ("unknown", "not_checked"), ("up", "ok")],
+        )
+        self.assertEqual(events[1].timestamp, stopped_at)
+        self.assertGreater(events[2].timestamp, stopped_at)
+        self.assertEqual(len(self.events(self.gateway)), 3)
+
     def test_status_change_adds_a_row(self):
         self.run_check(self.all_up_routes())
 

@@ -16,10 +16,7 @@ from care.utils.shortcuts import get_object_or_404
 from gateway_device.models import DeviceUptimeEvent
 from gateway_device.settings import plugin_settings as settings
 from gateway_device.spec import DeviceUptimeEventReadSpec
-
-# The checker counts as stopped once a device's latest check is older than this
-# many check intervals.
-STALE_AFTER_INTERVALS = 2
+from gateway_device.uptime.checks import STALE_AFTER_INTERVALS
 
 
 class DeviceUptimeEventFilters(filters.FilterSet):

@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import timedelta
 
 import requests
 from django.db import transaction
@@ -16,6 +17,10 @@ from gateway_device.settings import plugin_settings as settings
 from gateway_device.uptime.registry import CheckResult, UptimeCheckRegistry
 
 logger = logging.getLogger(__name__)
+
+# Checks count as stopped once a device's latest check is older than this many
+# check intervals.
+STALE_AFTER_INTERVALS = 2
 
 
 class UptimeGatewayClient(GatewayClient):
@@ -144,8 +149,15 @@ def record_results(entries: list[tuple[Device, Device | None, CheckResult]]) -> 
     """
     Adds a row for each device whose status changed, and moves
     `last_checked_at` forward on the latest row of every other device.
+
+    When checks had stopped since a device's latest row, the time without
+    checks is recorded as `unknown` (`not_checked`) first, so it isn't counted
+    as the status the device had before.
     """
     checked_at = timezone.now()
+    gap_before = checked_at - timedelta(
+        seconds=settings.CARE_TELEICU_UPTIME_CHECK_INTERVAL * STALE_AFTER_INTERVALS
+    )
     latest = {
         event.device_id: event
         for event in DeviceUptimeEvent.objects.filter(
@@ -153,28 +165,39 @@ def record_results(entries: list[tuple[Device, Device | None, CheckResult]]) -> 
         )
         .order_by("device_id", "-timestamp", "-id")
         .distinct("device_id")
-        .only("id", "device_id", "status")
+        .only("id", "device_id", "status", "last_checked_at")
     }
 
-    unchanged, changed = [], []
+    unchanged, new_rows = [], []
     for device, gateway, result in entries:
         last = latest.get(device.id)
-        if last and last.status == result.status:
-            unchanged.append(last.id)
-        else:
-            changed.append(
+        if last and last.last_checked_at < gap_before:
+            new_rows.append(
                 DeviceUptimeEvent(
                     device=device,
                     gateway=gateway,
-                    status=result.status,
-                    reason=result.reason,
-                    timestamp=result.observed_at,
-                    last_checked_at=checked_at,
+                    status=UptimeStatus.unknown,
+                    reason="not_checked",
+                    timestamp=last.last_checked_at,
+                    last_checked_at=last.last_checked_at,
                 )
             )
+        elif last and last.status == result.status:
+            unchanged.append(last.id)
+            continue
+        new_rows.append(
+            DeviceUptimeEvent(
+                device=device,
+                gateway=gateway,
+                status=result.status,
+                reason=result.reason,
+                timestamp=result.observed_at,
+                last_checked_at=checked_at,
+            )
+        )
 
     with transaction.atomic():
         DeviceUptimeEvent.objects.filter(id__in=unchanged).update(
             last_checked_at=checked_at
         )
-        DeviceUptimeEvent.objects.bulk_create(changed)
+        DeviceUptimeEvent.objects.bulk_create(new_rows)
